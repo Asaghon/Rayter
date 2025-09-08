@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Rayter – Rating Matrix</title>
+  <style>
+    :root { --bg:#0f1220; --panel:#151936; --muted:#8a91b4; --text:#e6e9ff; --accent:#7c9fff; --accent-2:#96e6a1; --danger:#ff7a7a; --ring:#2b3170; --shadow:0 10px 30px rgba(0,0,0,.35); --radius:14px; }
+    *{box-sizing:border-box} body{margin:0;background:linear-gradient(180deg,#0c1024,#0a0d1a);color:var(--text);font:14px/1.25 system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,Noto Sans,sans-serif}
+    .wrap{max-width:1200px;margin:32px auto;padding:0 16px 48px} header{display:flex;gap:16px;align-items:center;justify-content:space-between;margin-bottom:16px}
+    .title{font-size:20px;font-weight:700;letter-spacing:.2px} button,.ghost{appearance:none;border:1px solid transparent;padding:8px 12px;border-radius:10px;cursor:pointer;color:var(--text);background:linear-gradient(180deg,#202651,#181d41);box-shadow:var(--shadow);transition:transform .05s ease,border-color .2s ease}
+    button:active{transform:translateY(1px)} button:hover{border-color:var(--ring)} .subtle{background:#11152f;border-color:#1b2152}.danger{background:#2b1420;border-color:#632f3e}.good{background:#16321f;border-color:#29543a}.accent{background:linear-gradient(180deg,#324089,#2b3677);border-color:#3a4bb2}.muted{color:var(--muted)}
+    .panel{background:var(--panel);border:1px solid #20275a;border-radius:var(--radius);box-shadow:var(--shadow);overflow:auto} table{border-collapse:separate;border-spacing:0;width:100%;min-width:840px}
+    thead th{position:sticky;top:0;background:#1a214d;z-index:5} th,td{border-bottom:1px solid #222a62} th:first-child,td:first-child{position:sticky;left:0;z-index:4;background:linear-gradient(180deg,#1a214d,#181d41)}
+    th,td{padding:10px 12px;text-align:center;vertical-align:middle} th.item,td.item{text-align:left;width:240px} th.total,td.total{width:140px}
+    .cell{display:inline-flex;align-items:center;gap:8px;padding:4px 6px;border-radius:999px;background:#0e1331;border:1px solid #222a62;box-shadow:inset 0 0 0 1px rgba(255,255,255,.02)} .cell button{padding:4px 8px;line-height:1;border-radius:8px;background:#151b40;border-color:#2a3478;width:28px;min-width:28px;height:28px;display:grid;place-items:center;font-weight:700}
+    .val{min-width:24px;text-align:center;font-variant-numeric:tabular-nums} .pill{display:inline-block;padding:4px 8px;border-radius:999px;font-variant-numeric:tabular-nums;background:#11173b;border:1px solid #273079}
+    .small{font-size:12px;color:var(--muted)} .editable{background:transparent;border:1px dashed transparent;border-radius:8px;padding:4px 6px;color:var(--text)}
+    .editable[contenteditable="true"]:focus{outline:none;border-color:#3b47a8;background:#10163a;box-shadow:0 0 0 3px rgba(100,120,255,.15)} .toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+    .toolbar .sep{width:1px;height:28px;background:#242b60;margin:0 4px} .noteCell{text-align:left} .noteInput{width:100%;max-width:360px;padding:6px 8px;border-radius:10px;background:#0e1331;border:1px solid #222a62;color:var(--text)}
+    footer{margin-top:14px;color:var(--muted);font-size:12px} .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;border:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+    select.criteriaType{margin-left:8px;background:#10163a;border:1px solid #2a3478;color:var(--text);border-radius:8px;padding:4px 6px} .badge{display:inline-block;margin-left:6px;padding:2px 6px;border-radius:999px;font-size:11px;border:1px solid #2a3478}
+    .badge.neg{background:#2b1420;border-color:#632f3e} .badge.note{background:#1a214d;border-color:#2a3478}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="title">Rayter – Rating Matrix</div>
+      <div class="toolbar">
+        <button class="accent" id="addItemBtn">+ Item</button>
+        <button class="accent" id="addPosBtn">+ Positive</button>
+        <button class="accent" id="addNegBtn">+ Negative</button>
+        <button class="accent" id="addNoteBtn">+ Notes</button>
+        <span class="sep"></span>
+        <button class="subtle" id="resetBtn" title="Set all numeric scores to 0; clear notes">Reset</button>
+        <button class="good" id="weightsBtn" title="Toggle weights for numeric columns">Weights</button>
+        <span class="sep"></span>
+        <button id="exportBtn">Export JSON</button>
+        <label class="ghost" for="importFile" style="cursor:pointer">Import JSON<input class="sr-only" id="importFile" type="file" accept="application/json"/></label>
+        <button class="subtle" id="clearBtn">Clear data</button>
+      </div>
+    </header>
+
+    <div class="panel">
+      <table id="matrix"></table>
+    </div>
+
+    <footer>
+      Tip: Click any <em>item</em> or <em>criterion</em> name to rename. Use the <strong>+ / −</strong> in numeric cells to adjust scores. Notes columns hold free text. Data autosaves to your browser.
+    </footer>
+  </div>
+
+  <script>
+  const STORAGE_KEY = 'ratingMatrix.v2';
+
+  let state = load() || migrate(loadLegacy()) || {
+    showWeights: false,
+    criteria: [
+      { id: uid(), name: 'Strength', type: 'pos', weight: 1 },
+      { id: uid(), name: 'Speed',    type: 'pos', weight: 1 },
+      { id: uid(), name: 'Issues',   type: 'neg', weight: 1 },
+      { id: uid(), name: 'Notes',    type: 'note' }
+    ],
+    items: [
+      { id: uid(), name: 'Item A', scores: {} },
+      { id: uid(), name: 'Item B', scores: {} },
+      { id: uid(), name: 'Item C', scores: {} },
+    ]
+  };
+
+  function migrate(old){
+    if (!old) return null;
+    return {
+      showWeights: !!old.showWeights,
+      criteria: (old.criteria||[]).map(c => ({ id:c.id, name:c.name, type: 'pos', weight: c.weight ?? 1 })),
+      items: (old.items||[]).map(i => ({ id:i.id, name:i.name, scores: {...i.scores} }))
+    };
+  }
+  function loadLegacy(){
+    try { return JSON.parse(localStorage.getItem('ratingMatrix.v1')); } catch { return null; }
+  }
+
+  function ensureScores() {
+    for (const it of state.items) {
+      for (const c of state.criteria) {
+        if (c.type === 'note') {
+          if (typeof it.scores[c.id] !== 'string') it.scores[c.id] = '';
+        } else {
+          if (typeof it.scores[c.id] !== 'number') it.scores[c.id] = 0;
+        }
+      }
+    }
+  }
+
+  function uid() { return Math.random().toString(36).slice(2, 10); }
+  function save() { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
+  function load() { try { return JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch { return null; }
+
+  }
+
+  const table = document.getElementById('matrix');
+
+  function render() {
+    ensureScores();
+    save();
+
+    const thead = document.createElement('thead');
+    const trh = document.createElement('tr');
+
+    const th0 = document.createElement('th');
+    th0.className = 'item';
+    th0.innerHTML = 'Item / Criteria';
+    trh.appendChild(th0);
+
+    for (const c of state.criteria) {
+      const th = document.createElement('th');
+      th.dataset.cid = c.id;
+      th.title = 'Click to rename';
+
+      th.append(
+        editable(c.name, newName => { c.name = newName || 'Criterion'; render(); })
+      );
+
+      const typeSel = document.createElement('select');
+      typeSel.className = 'criteriaType';
+      ;['pos','neg','note'].forEach(t => {
+        const opt = document.createElement('option');
+        opt.value = t; opt.textContent = t === 'pos' ? 'Positive' : t === 'neg' ? 'Negative' : 'Notes';
+        if (c.type === t) opt.selected = true;
+        typeSel.appendChild(opt);
+      });
+      typeSel.onchange = () => { c.type = typeSel.value; if (c.type==='note') delete c.weight; else c.weight = c.weight ?? 1; render(); };
+      th.appendChild(typeSel);
+
+      const badge = document.createElement('span');
+      badge.className = 'badge ' + (c.type==='neg'?'neg':(c.type==='note'?'note':''));
+      badge.textContent = c.type==='pos' ? '+ adds' : c.type==='neg' ? '− subtracts' : 'notes';
+      th.appendChild(badge);
+
+      const rm = document.createElement('button');
+      rm.className = 'danger';
+      rm.style.marginLeft = '8px';
+      rm.textContent = '×';
+      rm.title = 'Remove this criterion';
+      rm.onclick = () => { removeCriterion(c.id); };
+      th.appendChild(rm);
+
+      if (state.showWeights && c.type !== 'note') {
+        const wWrap = document.createElement('div');
+        wWrap.className = 'small muted';
+        wWrap.style.marginTop = '6px';
+        const dec = miniBtn('−', () => { c.weight = Math.max(0, +(c.weight||0) - 0.1); c.weight = +c.weight.toFixed(2); render(); });
+        const inc = miniBtn('+', () => { c.weight = +(c.weight||0) + 0.1; c.weight = +c.weight.toFixed(2); render(); });
+        const val = document.createElement('span');
+        val.className = 'pill';
+        val.style.margin = '0 6px';
+        val.textContent = `w: ${Number(c.weight||0).toFixed(2)}`;
+        wWrap.append(dec, val, inc);
+        th.appendChild(wWrap);
+      }
+
+      trh.appendChild(th);
+    }
+
+    const thT = document.createElement('th'); thT.className='total'; thT.textContent='Weighted Score'; trh.appendChild(thT);
+    const thA = document.createElement('th'); thA.className='total'; thA.textContent='Weighted Mean'; trh.appendChild(thA);
+
+    thead.appendChild(trh);
+
+    const tbody = document.createElement('tbody');
+
+    for (const it of state.items) {
+      const tr = document.createElement('tr');
+
+      const tdItem = document.createElement('td');
+      tdItem.className = 'item';
+      tdItem.append(
+        editable(it.name, newName => { it.name = newName || 'Item'; render(); })
+      );
+      const rmItem = document.createElement('button');
+      rmItem.className = 'danger';
+      rmItem.style.marginLeft = '8px';
+      rmItem.textContent = '×';
+      rmItem.title = 'Remove this item';
+      rmItem.onclick = () => { removeItem(it.id); };
+      tdItem.appendChild(rmItem);
+      tr.appendChild(tdItem);
+
+      for (const c of state.criteria) {
+        const td = document.createElement('td');
+        if (c.type === 'note') {
+          td.className = 'noteCell';
+          td.append(noteCell(it.id, c.id));
+        } else {
+          td.append(scoreCell(it.id, c.id));
+        }
+        tr.appendChild(td);
+      }
+
+      const { total, avg } = computeTotals(it);
+      const tdTotal = document.createElement('td');
+      tdTotal.className = 'total';
+      tdTotal.innerHTML = `<span class="pill">${total.toFixed(2)}</span>`;
+      const tdAvg = document.createElement('td');
+      tdAvg.className = 'total';
+      tdAvg.innerHTML = `<span class="pill">${avg.toFixed(2)}</span>`;
+      tr.append(tdTotal, tdAvg);
+
+      tbody.appendChild(tr);
+    }
+
+    const trFoot = document.createElement('tr');
+    const tdLabel = document.createElement('td');
+    tdLabel.className = 'item';
+    tdLabel.innerHTML = '<span class="small">Column Means (numeric only)</span>';
+    trFoot.appendChild(tdLabel);
+
+    for (const c of state.criteria) {
+      const td = document.createElement('td');
+      if (c.type === 'note') {
+        td.innerHTML = `<span class="pill">—</span>`;
+      } else {
+        const avg = columnAverage(c.id);
+        td.innerHTML = `<span class="pill">${avg.toFixed(2)}</span>`;
+      }
+      trFoot.appendChild(td);
+    }
+    trFoot.appendChild(document.createElement('td'));
+    trFoot.appendChild(document.createElement('td'));
+    tbody.appendChild(trFoot);
+
+    table.replaceChildren(thead, tbody);
+  }
+
+  function scoreCell(itemId, critId) {
+    const wrap = document.createElement('div');
+    wrap.className = 'cell';
+
+    const minus = document.createElement('button'); minus.type='button'; minus.textContent='−';
+    minus.title='Decrease'; minus.onclick = () => changeScore(itemId, critId, -1);
+
+    const val = document.createElement('span'); val.className='val'; val.textContent = getScore(itemId, critId);
+
+    const plus = document.createElement('button'); plus.type='button'; plus.textContent='+';
+    plus.title='Increase'; plus.onclick = () => changeScore(itemId, critId, +1);
+
+    val.style.cursor = 'text';
+    val.title = 'Double‑click to edit';
+    val.ondblclick = () => {
+      const cur = getScore(itemId, critId);
+      const n = prompt('Set score (any number):', String(cur));
+      if (n === null) return;
+      const parsed = Number(n);
+      if (!Number.isFinite(parsed)) return;
+      setScore(itemId, critId, parsed);
+      render();
+    };
+
+    wrap.append(minus, val, plus);
+    return wrap;
+  }
+
+  function noteCell(itemId, critId) {
+    const input = document.createElement('textarea');
+    input.className = 'noteInput';
+    input.rows = 2;
+    input.placeholder = 'Add notes…';
+    input.value = String(getNote(itemId, critId) || '');
+    input.onblur = () => { setNote(itemId, critId, input.value); save(); };
+    input.onchange = () => { setNote(itemId, critId, input.value); save(); };
+    return input;
+  }
+
+  function editable(text, onCommit) {
+    const span = document.createElement('span');
+    span.className = 'editable';
+    span.contentEditable = 'true';
+    span.spellcheck = false;
+    span.textContent = text;
+    span.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); span.blur(); } };
+    span.onblur = () => onCommit(span.textContent.trim());
+    return span;
+  }
+  function miniBtn(label, onClick) { const b = document.createElement('button'); b.className = 'subtle'; b.style.padding='2px 6px'; b.style.height='24px'; b.style.minWidth='24px'; b.textContent = label; b.onclick = onClick; return b; }
+
+  function getScore(itemId, critId) { return +((state.items.find(i=>i.id===itemId).scores[critId])) || 0; }
+  function setScore(itemId, critId, v) { state.items.find(i=>i.id===itemId).scores[critId] = Number(v); save(); }
+  function changeScore(itemId, critId, d) { setScore(itemId, critId, getScore(itemId, critId)+d); render(); }
+  function getNote(itemId, critId) { return state.items.find(i=>i.id===itemId).scores[critId] ?? ''; }
+  function setNote(itemId, critId, v) { state.items.find(i=>i.id===itemId).scores[critId] = String(v); save(); }
+
+  function totalWeight(){
+    const w = state.criteria.filter(c=>c.type!=='note').reduce((s,c)=>s+(+c.weight||1),0);
+    return w || 1;
+  }
+
+  function computeTotals(item){
+    const W = totalWeight();
+    let total = 0;
+    for (const c of state.criteria) {
+      if (c.type === 'note') continue;
+      const w = +c.weight || 1; const s = +item.scores[c.id] || 0;
+      total += (c.type === 'neg' ? -1 : 1) * s * w;
+    }
+    const avg = (total / W);
+    return { total, avg };
+  }
+
+  function columnAverage(critId){
+    const crit = state.criteria.find(c=>c.id===critId);
+    if (!crit || crit.type === 'note' || !state.items.length) return 0;
+    let sum = 0; for (const it of state.items) sum += (+it.scores[critId] || 0);
+    return sum / state.items.length;
+  }
+
+  function addItem(){ state.items.push({ id: uid(), name: `Item ${String.fromCharCode(65+state.items.length)}`, scores: {} }); render(); }
+  function removeItem(id){ state.items = state.items.filter(i=>i.id!==id); render(); }
+  function addCriterion(type){ state.criteria.push({ id: uid(), name: type==='note'? 'Notes' : (type==='neg'? 'Penalty' : `Criterion ${state.criteria.length+1}`), type, ...(type==='note'? {} : {weight:1}) }); render(); }
+  function removeCriterion(id){ for (const it of state.items) delete it.scores[id]; state.criteria = state.criteria.filter(c=>c.id!==id); render(); }
+  function resetAll(){
+    for (const it of state.items){
+      for (const c of state.criteria){
+        if (c.type === 'note') it.scores[c.id] = '';
+        else it.scores[c.id] = 0;
+      }
+    }
+    render();
+  }
+
+  function exportJSON(){
+    const blob = new Blob([JSON.stringify(state, null, 2)], {type:'application/json'});
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'rayter-data.json'; a.click(); URL.revokeObjectURL(a.href);
+  }
+  function importJSON(file){
+    const reader = new FileReader();
+    reader.onload = e => {
+      try {
+        const parsed = JSON.parse(e.target.result);
+        if (!parsed || !Array.isArray(parsed.criteria) || !Array.isArray(parsed.items)) throw new Error('Invalid file');
+        state = parsed; render();
+      } catch(err){ alert('Could not import: ' + err.message); }
+    };
+    reader.readAsText(file);
+  }
+  function clearData(){ if (confirm('Clear all saved data?')) { localStorage.removeItem(STORAGE_KEY); location.reload(); } }
+
+  document.getElementById('addItemBtn').onclick = addItem;
+  document.getElementById('addPosBtn').onclick = () => addCriterion('pos');
+  document.getElementById('addNegBtn').onclick = () => addCriterion('neg');
+  document.getElementById('addNoteBtn').onclick = () => addCriterion('note');
+  document.getElementById('resetBtn').onclick = resetAll;
+  document.getElementById('exportBtn').onclick = exportJSON;
+  document.getElementById('importFile').onchange = (e)=>{ if (e.target.files[0]) importJSON(e.target.files[0]); };
+  document.getElementById('clearBtn').onclick = clearData;
+  document.getElementById('weightsBtn').onclick = ()=>{ state.showWeights = !state.showWeights; render(); };
+
+  render();
+  </script>
+</body>
+</html>
